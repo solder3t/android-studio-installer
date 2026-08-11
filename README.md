@@ -34,6 +34,7 @@ curl -fsSL https://solder3t.github.io/android-studio-installer | sh
 | `--url` | `<url>` | Override the download URL (skips version auto-detection). |
 | `--offline` | *None* | Skip the version feed check; use the bundled fallback version. |
 | `--dry-run` | *None* | Perform validation checks and download the package without writing any files. |
+| `--check-update` | *None* | Check if an update is available for the currently installed version without downloading. |
 | `-y, --yes` | *None* | Automatically accept prompts during upgrades or reinstallations. |
 | `-h, --help` | *None* | Display usage guide and exit. |
 
@@ -119,8 +120,9 @@ On first launch, Android Studio will guide you through:
 Simply re-run the installer. It will detect the existing installation, prompt for confirmation, and replace it atomically with a safe backup/rollback in case of failure.
 
 ```bash
-./install.sh        # interactive — detects existing version and asks to confirm
-./install.sh -y     # non-interactive — auto-accepts the upgrade
+./install.sh --check-update # check if a new version is available without installing
+./install.sh                # interactive — detects existing version and asks to confirm
+./install.sh -y             # non-interactive — auto-accepts the upgrade
 ```
 
 To upgrade to a specific release:
