@@ -10,6 +10,7 @@
 #   --user             Install to user space (~/.local) without requiring root privileges.
 #   --url <url>        Override the default download URL.
 #   --dry-run          Run pre-flight checks and download the package but do not write any files.
+#   --check-update     Check if an update is available for the installed version.
 #   -y, --yes          Automatic yes to prompts (bypass confirmation).
 #   --offline          Skip version check and use the bundled fallback version.
 #   -h, --help         Show help message.
@@ -44,6 +45,7 @@ DOWNLOAD_URL_X64="" # resolved at runtime
 INSTALL_SCOPE="system"
 DOWNLOAD_URL=""
 DRY_RUN=false
+CHECK_UPDATE=false
 AUTO_CONFIRM=false
 OFFLINE=false
 TEMP_DIR=""
@@ -72,6 +74,7 @@ Options:
   --url <url>        Override the download URL (skips version auto-detection).
   --offline          Skip the version feed check; use the bundled fallback version.
   --dry-run          Perform pre-flight checks and package download only. No files written.
+  --check-update     Check if an update is available for the installed version.
   -y, --yes          Automatic yes to prompts (bypass confirmation during upgrades).
   -h, --help         Show this help message.
 EOF
@@ -95,6 +98,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --dry-run)
             DRY_RUN=true
+            shift
+            ;;
+        --check-update)
+            CHECK_UPDATE=true
             shift
             ;;
         -y|--yes)
@@ -262,6 +269,23 @@ if [[ -f "$TARGET_APP_DIR/version.txt" ]]; then
     CURRENT_VERSION=$(cat "$TARGET_APP_DIR/version.txt" 2>/dev/null || echo "unknown")
 elif [[ -d "$TARGET_APP_DIR" || -L "$TARGET_BIN_PATH" ]]; then
     CURRENT_VERSION="legacy"
+fi
+
+# Check for updates
+if [[ "$CHECK_UPDATE" == "true" ]]; then
+    if [[ "$CURRENT_VERSION" == "none" ]]; then
+        echo -e "${YELLOW}${APP_NAME_PRETTY} is not currently installed in ${INSTALL_SCOPE} scope.${NC}"
+        exit 0
+    elif [[ "$CURRENT_VERSION" == "$APP_VERSION" ]]; then
+        echo -e "${GREEN}${APP_NAME_PRETTY} is up to date (v${CURRENT_VERSION}).${NC}"
+        exit 0
+    else
+        echo -e "${BLUE}An update is available for ${APP_NAME_PRETTY}!${NC}"
+        echo -e "Installed version: ${YELLOW}v${CURRENT_VERSION}${NC}"
+        echo -e "Latest version:    ${GREEN}v${APP_VERSION}${NC}"
+        echo -e "\nRun without ${BOLD}--check-update${NC} to install it."
+        exit 0
+    fi
 fi
 
 if [[ "$CURRENT_VERSION" != "none" ]]; then
