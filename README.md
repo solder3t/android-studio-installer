@@ -210,6 +210,6 @@ sudo apt install -y libglu1-mesa libpulse0 libgl1
 
 ## 📄 License
 
-This installer project is open-source and licensed under the [MIT License](LICENSE). 
+This project (the installer utility) is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
 
-The upstream Android Studio binaries packaged by this utility are proprietary and subject to the [Android Studio Terms of Service](https://developer.android.com/studio/terms).
+> **Note**: The upstream Android Studio binaries packaged and downloaded by this utility are proprietary and subject to the [Android Studio Terms of Service](https://developer.android.com/studio/terms) and any applicable end-user license agreements.
