@@ -54,23 +54,39 @@ mv android-studio %{buildroot}/opt/android-studio
 # Write version metadata
 echo "%{version}" > %{buildroot}/opt/android-studio/version.txt
 
-# Ensure launch script is executable
-chmod +x %{buildroot}/opt/android-studio/bin/studio.sh
+# Ensure native launcher (with legacy script fallback) is executable
+if [ -f %{buildroot}/opt/android-studio/bin/studio ]; then
+    chmod +x %{buildroot}/opt/android-studio/bin/studio
+    LAUNCHER_BIN="/opt/android-studio/bin/studio"
+else
+    LAUNCHER_BIN="/opt/android-studio/bin/studio.sh"
+fi
+[ -f %{buildroot}/opt/android-studio/bin/studio.sh ] && chmod +x %{buildroot}/opt/android-studio/bin/studio.sh
 
 # Create a thin wrapper in /usr/bin so users can run "android-studio" directly
 mkdir -p %{buildroot}%{_bindir}
-printf '#!/usr/bin/env bash\nexec /opt/android-studio/bin/studio.sh "$@"\n' \
+printf '#!/usr/bin/env sh\nexec %s "$@"\n' "$LAUNCHER_BIN" \
     > %{buildroot}%{_bindir}/android-studio
 chmod +x %{buildroot}%{_bindir}/android-studio
 
 # Install desktop entry
 mkdir -p %{buildroot}%{_datadir}/applications
 install -m 644 %{SOURCE1} %{buildroot}%{_datadir}/applications/android-studio.desktop
+if [ "$LAUNCHER_BIN" != "/opt/android-studio/bin/studio" ]; then
+    sed -i "s|/opt/android-studio/bin/studio|${LAUNCHER_BIN}|g" \
+        %{buildroot}%{_datadir}/applications/android-studio.desktop
+fi
 
-# Install icon (taken from the archive itself at install time via trigger)
+# Install icons (taken from the archive itself)
 mkdir -p %{buildroot}%{_datadir}/icons/hicolor/128x128/apps
 install -m 644 %{buildroot}/opt/android-studio/bin/studio.png \
     %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/android-studio.png || true
+
+if [ -f %{buildroot}/opt/android-studio/bin/studio.svg ]; then
+    mkdir -p %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+    install -m 644 %{buildroot}/opt/android-studio/bin/studio.svg \
+        %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/android-studio.svg
+fi
 
 mkdir -p %{buildroot}%{_datadir}/pixmaps
 install -m 644 %{buildroot}/opt/android-studio/bin/studio.png \
@@ -88,7 +104,7 @@ install -m 644 %{buildroot}/opt/android-studio/bin/studio.png \
 /opt/android-studio/
 %{_bindir}/android-studio
 %{_datadir}/applications/android-studio.desktop
-%{_datadir}/icons/hicolor/128x128/apps/android-studio.png
+%{_datadir}/icons/hicolor/*/apps/android-studio.*
 %{_datadir}/pixmaps/android-studio.png
 
 %changelog

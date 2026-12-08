@@ -4,7 +4,7 @@ Type=Application
 Name=Android Studio
 Comment=The official IDE for Android development
 GenericName=IDE
-Exec=/usr/bin/android-studio %f
+Exec=/opt/android-studio/bin/studio %f
 Icon=android-studio
 Terminal=false
 Categories=Development;IDE;
@@ -14,5 +14,5 @@ Actions=new-project;
 
 [Desktop Action new-project]
 Name=New Project
-Exec=/usr/bin/android-studio
+Exec=/opt/android-studio/bin/studio
 Icon=android-studio

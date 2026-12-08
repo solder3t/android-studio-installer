@@ -70,7 +70,7 @@ safe_remove() {
 
     if [[ -e "$target" || -L "$target" ]]; then
         echo -e "${YELLOW}Removing: $target${NC}"
-        if [[ "$use_sudo" == "true" ]]; then
+        if [[ "$use_sudo" == "true" && "${EUID:-$(id -u)}" -ne 0 ]]; then
             sudo rm -rf "$target"
         else
             rm -rf "$target"
@@ -81,25 +81,43 @@ safe_remove() {
 # ── System-wide removal ──────────────────────────────────────────────────────
 if [[ "$INSTALL_SCOPE" != "user" ]]; then
     echo -e "\n${BLUE}Checking for system-wide components...${NC}"
-    safe_remove "/opt/android-studio"              "true"
-    safe_remove "/usr/local/bin/android-studio"   "true"
-    safe_remove "$SYSTEM_DESKTOP_DIR/android-studio.desktop" "true"
-    safe_remove "/usr/share/pixmaps/android-studio.png"      "true"
+    safe_remove "/opt/android-studio"                                    "true"
+    safe_remove "/usr/local/bin/android-studio"                          "true"
+    safe_remove "$SYSTEM_DESKTOP_DIR/android-studio.desktop"             "true"
+    safe_remove "/usr/share/pixmaps/android-studio.png"                  "true"
+    safe_remove "/usr/share/icons/hicolor/128x128/apps/android-studio.png" "true"
+    safe_remove "/usr/share/icons/hicolor/scalable/apps/android-studio.svg" "true"
 
-    if [[ -d "$SYSTEM_DESKTOP_DIR" ]]; then
-        command -v update-desktop-database &>/dev/null && sudo update-desktop-database "$SYSTEM_DESKTOP_DIR" || true
+    if [[ -d "$SYSTEM_DESKTOP_DIR" ]] && command -v update-desktop-database &>/dev/null; then
+        if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+            sudo update-desktop-database "$SYSTEM_DESKTOP_DIR" || true
+        else
+            update-desktop-database "$SYSTEM_DESKTOP_DIR" || true
+        fi
+    fi
+    if [[ -d "/usr/share/icons/hicolor" ]] && command -v gtk-update-icon-cache &>/dev/null; then
+        if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+            sudo gtk-update-icon-cache -f -t "/usr/share/icons/hicolor" &>/dev/null || true
+        else
+            gtk-update-icon-cache -f -t "/usr/share/icons/hicolor" &>/dev/null || true
+        fi
     fi
 fi
 
 # ── User-local removal ───────────────────────────────────────────────────────
 echo -e "\n${BLUE}Checking for user-local components...${NC}"
-safe_remove "$HOME/.local/share/android-studio"             "false"
-safe_remove "$HOME/.local/bin/android-studio"               "false"
-safe_remove "$USER_DESKTOP_DIR/android-studio.desktop"      "false"
-safe_remove "$HOME/.local/share/pixmaps/android-studio.png" "false"
+safe_remove "$HOME/.local/share/android-studio"                                 "false"
+safe_remove "$HOME/.local/bin/android-studio"                                   "false"
+safe_remove "$USER_DESKTOP_DIR/android-studio.desktop"                          "false"
+safe_remove "$HOME/.local/share/pixmaps/android-studio.png"                     "false"
+safe_remove "$HOME/.local/share/icons/hicolor/128x128/apps/android-studio.png"  "false"
+safe_remove "$HOME/.local/share/icons/hicolor/scalable/apps/android-studio.svg" "false"
 
-if [[ -d "$USER_DESKTOP_DIR" ]]; then
-    command -v update-desktop-database &>/dev/null && update-desktop-database "$USER_DESKTOP_DIR" || true
+if [[ -d "$USER_DESKTOP_DIR" ]] && command -v update-desktop-database &>/dev/null; then
+    update-desktop-database "$USER_DESKTOP_DIR" || true
+fi
+if [[ -d "$HOME/.local/share/icons/hicolor" ]] && command -v gtk-update-icon-cache &>/dev/null; then
+    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" &>/dev/null || true
 fi
 
 # ── Optional: remove Android SDK & config ────────────────────────────────────

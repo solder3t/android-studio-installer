@@ -28,7 +28,7 @@ NC='\033[0m' # No Color
 # ── Application Constants ────────────────────────────────────────────────────
 APP_NAME_SHORT="android-studio"
 APP_NAME_PRETTY="Android Studio"
-BINARY_WRAPPER="studio.sh"        # launch script inside the extracted directory
+BINARY_WRAPPER="studio"           # native launcher inside the extracted directory
 APP_COMMENT="The official IDE for Android development"
 WM_CLASS="jetbrains-studio"
 
@@ -54,7 +54,7 @@ INSTALL_SUCCESSFUL=false
 
 # ── Privilege Helper ─────────────────────────────────────────────────────────
 escalate_cmd() {
-    if [[ "$INSTALL_SCOPE" == "system" ]]; then
+    if [[ "$INSTALL_SCOPE" == "system" && "${EUID:-$(id -u)}" -ne 0 ]]; then
         sudo "$@"
     else
         "$@"
@@ -201,14 +201,14 @@ resolve_latest_version() {
     local base_prefix major_ver patch_floor probe_ver found_ver=""
     major_ver=$(echo "$base_ver" | cut -d. -f1-3)   # e.g. 2026.1.1
     patch_floor=$(echo "$FALLBACK_VERSION" | grep -oP '\d+$' || echo "1") # last segment of fallback, e.g. 10
-    local ceiling=$(( patch_floor + 20 ))
+    local ceiling=$(( patch_floor + 30 ))
 
     echo -e "${YELLOW}Probing CDN for version number (this is fast)...${NC}"
     for (( n=ceiling; n>=1; n-- )); do
         probe_ver="${major_ver}.${n}"
         local probe_url="${base_dl}/${probe_ver}/android-studio-${slug}-linux.tar.gz"
         local code
-        code=$(curl -sI --max-time 4 "$probe_url" -o /dev/null -w "%{http_code}" 2>/dev/null)
+        code=$(curl -sI --max-time 4 "$probe_url" -o /dev/null -w "%{http_code}" 2>/dev/null) || true
         if [[ "$code" == "200" ]]; then
             found_ver="$probe_ver"
             break
@@ -254,6 +254,7 @@ if [[ "$INSTALL_SCOPE" == "system" ]]; then
     DESKTOP_ENTRY_DIR="/usr/share/applications"
     DESKTOP_ENTRY_PATH="${DESKTOP_ENTRY_DIR}/android-studio.desktop"
     ICON_TARGET_DIR="/usr/share/pixmaps"
+    ICON_HICOLOR_DIR="/usr/share/icons/hicolor"
 else
     TARGET_PARENT_DIR="$HOME/.local/share"
     TARGET_APP_DIR="$HOME/.local/share/android-studio"
@@ -261,6 +262,7 @@ else
     DESKTOP_ENTRY_DIR="$HOME/.local/share/applications"
     DESKTOP_ENTRY_PATH="${DESKTOP_ENTRY_DIR}/android-studio.desktop"
     ICON_TARGET_DIR="$HOME/.local/share/pixmaps"
+    ICON_HICOLOR_DIR="$HOME/.local/share/icons/hicolor"
 fi
 
 # ── Version Detection (Upgrade / Reinstall) ──────────────────────────────────
@@ -372,7 +374,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
     echo -e "${BLUE}[DRY RUN] Would download from: $DOWNLOAD_URL${NC}"
 fi
 
-HTTP_CODE=$(curl -L --progress-bar -w "%{http_code}" -o "$TEMP_ARCHIVE" "$DOWNLOAD_URL")
+HTTP_CODE=$(curl -L --progress-bar -w "%{http_code}" -o "$TEMP_ARCHIVE" "$DOWNLOAD_URL") || HTTP_CODE="000"
 if [[ "$HTTP_CODE" -ne 200 ]]; then
     echo -e "${RED}Error: Download failed with HTTP status code $HTTP_CODE${NC}" >&2
     echo -e "${RED}URL tried: $DOWNLOAD_URL${NC}" >&2
@@ -440,13 +442,20 @@ escalate_cmd mv "$EXTRACT_TEMP/$EXTRACTED_DIR_NAME" "$TARGET_APP_DIR"
 # Write version metadata
 echo "$APP_VERSION" | escalate_cmd tee "$TARGET_APP_DIR/version.txt" >/dev/null
 
-# Verify launch script exists
-if [[ ! -f "$TARGET_APP_DIR/bin/$BINARY_WRAPPER" ]]; then
-    echo -e "${RED}Error: Extraction completed but launch script not found at" \
-            "$TARGET_APP_DIR/bin/$BINARY_WRAPPER${NC}" >&2
+# Prefer native binary launcher (bin/studio), fall back to legacy studio.sh for older builds
+if [[ -f "$TARGET_APP_DIR/bin/studio" ]]; then
+    BINARY_WRAPPER="studio"
+elif [[ -f "$TARGET_APP_DIR/bin/studio.sh" ]]; then
+    BINARY_WRAPPER="studio.sh"
+    echo -e "${YELLOW}Notice: Native launcher 'bin/studio' not found; falling back to 'studio.sh'.${NC}"
+else
+    echo -e "${RED}Error: Extraction completed but neither 'bin/studio' nor 'bin/studio.sh' was found in" \
+            "$TARGET_APP_DIR${NC}" >&2
     exit 1
 fi
 escalate_cmd chmod +x "$TARGET_APP_DIR/bin/$BINARY_WRAPPER"
+[[ -f "$TARGET_APP_DIR/bin/studio.sh" ]] && escalate_cmd chmod +x "$TARGET_APP_DIR/bin/studio.sh"
+TARGET_LAUNCH_PATH="${TARGET_APP_DIR}/bin/${BINARY_WRAPPER}"
 
 # ── Commit ───────────────────────────────────────────────────────────────────
 INSTALL_SUCCESSFUL=true
@@ -463,12 +472,10 @@ fi
 
 # Create a thin wrapper so the binary name is "android-studio" in the shell
 WRAPPER_SCRIPT="$TEMP_DIR/android-studio-wrapper"
-cat >"$WRAPPER_SCRIPT" <<'WRAPPER'
-#!/usr/bin/env bash
-exec "__TARGET_APP_DIR__/bin/__BINARY_WRAPPER__" "$@"
+cat >"$WRAPPER_SCRIPT" <<WRAPPER
+#!/usr/bin/env sh
+exec "${TARGET_LAUNCH_PATH}" "\$@"
 WRAPPER
-sed -i "s|__TARGET_APP_DIR__|${TARGET_APP_DIR}|g" "$WRAPPER_SCRIPT"
-sed -i "s|__BINARY_WRAPPER__|${BINARY_WRAPPER}|g" "$WRAPPER_SCRIPT"
 chmod +x "$WRAPPER_SCRIPT"
 
 escalate_cmd rm -f "$TARGET_BIN_PATH"
@@ -477,7 +484,7 @@ escalate_cmd chmod +x "$TARGET_BIN_PATH"
 
 # ── Icon Installation ────────────────────────────────────────────────────────
 echo -e "${YELLOW}Installing application icon...${NC}"
-escalate_cmd mkdir -p "$ICON_TARGET_DIR"
+escalate_cmd mkdir -p "$ICON_TARGET_DIR" "$ICON_HICOLOR_DIR/128x128/apps"
 
 # Try several common icon locations inside the extracted archive
 ICON_SRC=""
@@ -493,48 +500,54 @@ done
 
 if [[ -n "$ICON_SRC" ]]; then
     escalate_cmd cp "$ICON_SRC" "$ICON_TARGET_DIR/android-studio.png"
-    escalate_cmd chmod 644 "$ICON_TARGET_DIR/android-studio.png"
+    escalate_cmd cp "$ICON_SRC" "$ICON_HICOLOR_DIR/128x128/apps/android-studio.png"
+    escalate_cmd chmod 644 "$ICON_TARGET_DIR/android-studio.png" "$ICON_HICOLOR_DIR/128x128/apps/android-studio.png"
     echo -e "${GREEN}✓ Icon installed from archive.${NC}"
 elif [[ -f "$TEMP_DIR/android-studio.png" ]]; then
     escalate_cmd cp "$TEMP_DIR/android-studio.png" "$ICON_TARGET_DIR/android-studio.png"
-    escalate_cmd chmod 644 "$ICON_TARGET_DIR/android-studio.png"
+    escalate_cmd cp "$TEMP_DIR/android-studio.png" "$ICON_HICOLOR_DIR/128x128/apps/android-studio.png"
+    escalate_cmd chmod 644 "$ICON_TARGET_DIR/android-studio.png" "$ICON_HICOLOR_DIR/128x128/apps/android-studio.png"
     echo -e "${GREEN}✓ Icon installed from local copy.${NC}"
 else
     echo -e "${YELLOW}Warning: Icon not found in archive. Skipping icon installation.${NC}"
     echo -e "${YELLOW}You can copy a PNG to ${ICON_TARGET_DIR}/android-studio.png manually.${NC}"
 fi
 
+if [[ -f "$TARGET_APP_DIR/bin/studio.svg" ]]; then
+    escalate_cmd mkdir -p "$ICON_HICOLOR_DIR/scalable/apps"
+    escalate_cmd cp "$TARGET_APP_DIR/bin/studio.svg" "$ICON_HICOLOR_DIR/scalable/apps/android-studio.svg"
+    escalate_cmd chmod 644 "$ICON_HICOLOR_DIR/scalable/apps/android-studio.svg"
+fi
+
 # ── Desktop Entry ────────────────────────────────────────────────────────────
 echo -e "${YELLOW}Generating Desktop integration entry...${NC}"
 ICON_LOOKUP="android-studio"
+case "$TARGET_LAUNCH_PATH" in
+    *" "*) DESKTOP_EXEC="\"${TARGET_LAUNCH_PATH}\"" ;;
+    *)     DESKTOP_EXEC="${TARGET_LAUNCH_PATH}" ;;
+esac
 
 TEMP_DESKTOP="$TEMP_DIR/android-studio.desktop"
-cat >"$TEMP_DESKTOP" <<'DESKTOP_EOF'
+cat >"$TEMP_DESKTOP" <<DESKTOP_EOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=__NAME__
-Comment=__COMMENT__
+Name=${APP_NAME_PRETTY}
+Comment=${APP_COMMENT}
 GenericName=IDE
-Exec=__EXEC_PATH__ %f
-Icon=__ICON__
+Exec=${DESKTOP_EXEC} %f
+Icon=${ICON_LOOKUP}
 Terminal=false
 Categories=Development;IDE;
 StartupNotify=true
-StartupWMClass=__WM_CLASS__
+StartupWMClass=${WM_CLASS}
 Actions=new-project;
 
 [Desktop Action new-project]
 Name=New Project
-Exec=__EXEC_PATH__
-Icon=__ICON__
+Exec=${DESKTOP_EXEC}
+Icon=${ICON_LOOKUP}
 DESKTOP_EOF
-
-sed -i "s|__NAME__|$APP_NAME_PRETTY|g"     "$TEMP_DESKTOP"
-sed -i "s|__COMMENT__|$APP_COMMENT|g"      "$TEMP_DESKTOP"
-sed -i "s|__EXEC_PATH__|$TARGET_BIN_PATH|g" "$TEMP_DESKTOP"
-sed -i "s|__ICON__|$ICON_LOOKUP|g"         "$TEMP_DESKTOP"
-sed -i "s|__WM_CLASS__|$WM_CLASS|g"        "$TEMP_DESKTOP"
 
 escalate_cmd mkdir -p "$DESKTOP_ENTRY_DIR"
 escalate_cmd cp "$TEMP_DESKTOP" "$DESKTOP_ENTRY_PATH"
@@ -543,13 +556,16 @@ escalate_cmd chmod 644 "$DESKTOP_ENTRY_PATH"
 # ── SELinux Context Restore (Fedora) ─────────────────────────────────────────
 if [[ "$INSTALL_SCOPE" == "system" ]] && command -v restorecon &>/dev/null; then
     echo -e "${YELLOW}Restoring SELinux contexts for $TARGET_APP_DIR...${NC}"
-    sudo restorecon -R "$TARGET_APP_DIR" || true
+    escalate_cmd restorecon -R "$TARGET_APP_DIR" || true
 fi
 
-# ── Update Desktop Database ──────────────────────────────────────────────────
+# ── Update Desktop Database & Icon Cache ─────────────────────────────────────
 echo -e "${YELLOW}Updating desktop database...${NC}"
 if command -v update-desktop-database &>/dev/null; then
     escalate_cmd update-desktop-database "$DESKTOP_ENTRY_DIR" || true
+fi
+if command -v gtk-update-icon-cache &>/dev/null; then
+    escalate_cmd gtk-update-icon-cache -f -t "$ICON_HICOLOR_DIR" &>/dev/null || true
 fi
 escalate_cmd touch "$DESKTOP_ENTRY_PATH"
 

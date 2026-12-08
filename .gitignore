@@ -1,0 +1,10 @@
+*.tar.gz
+*.part
+*.rpm
+*.deb
+*.pkg.tar.zst
+rpkg/
+dist/
+pkg/
+src/
+release-assets/
