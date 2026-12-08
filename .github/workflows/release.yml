@@ -1,0 +1,182 @@
+name: Release Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional Android Studio version override (e.g. 2026.1.2.10)'
+        required: false
+        default: ''
+      codename:
+        description: 'Optional Android Studio codename slug override (e.g. quail2)'
+        required: false
+        default: ''
+      publish:
+        description: 'Publish a GitHub Release on manual dispatch'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  resolve:
+    name: Resolve Upstream Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      codename: ${{ steps.ver.outputs.codename }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Android Studio version
+        id: ver
+        run: |
+          if [[ -n "${{ inputs.version }}" && -n "${{ inputs.codename }}" ]]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            echo "codename=${{ inputs.codename }}" >> "$GITHUB_OUTPUT"
+          else
+            ./build.sh --print-version >> "$GITHUB_OUTPUT"
+          fi
+
+  build-deb:
+    name: Build Debian Package (.deb)
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure packaging tools are installed
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg curl tar gzip
+
+      - name: Build .deb package
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
+          RESOLVED_CODENAME: ${{ needs.resolve.outputs.codename }}
+          OUTDIR: ${{ github.workspace }}/dist/deb
+        run: ./build.sh deb
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-package
+          path: dist/deb/*.deb
+          if-no-files-found: error
+
+  build-rpm:
+    name: Build Fedora/RHEL Package (.rpm)
+    needs: resolve
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - name: Install RPM packaging tools
+        run: dnf install -y git rpkg rpm-build rpmdevtools spectool curl tar gzip findutils
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Git safe.directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build .rpm package
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
+          RESOLVED_CODENAME: ${{ needs.resolve.outputs.codename }}
+          OUTDIR: ${{ github.workspace }}/dist/rpm
+        run: ./build.sh rpm
+
+      - name: Collect binary RPMs
+        run: |
+          mkdir -p dist/rpm-upload
+          find dist/rpm -type f -name '*.x86_64.rpm' -exec cp -v {} dist/rpm-upload/ \;
+
+      - name: Upload .rpm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpm-package
+          path: dist/rpm-upload/*.rpm
+          if-no-files-found: error
+
+  build-arch:
+    name: Build Arch Linux Package (.pkg.tar.zst)
+    needs: resolve
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install Arch packaging tools
+        run: pacman -Syu --noconfirm --needed base-devel git curl tar gzip
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build .pkg.tar.zst as non-root user
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve.outputs.version }}
+          RESOLVED_CODENAME: ${{ needs.resolve.outputs.codename }}
+        run: |
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          rm -rf /tmp/arch-build /tmp/arch-out
+          cp -a "$GITHUB_WORKSPACE" /tmp/arch-build
+          mkdir -p /tmp/arch-out "$GITHUB_WORKSPACE/dist/arch"
+          chown -R builder:builder /tmp/arch-build /tmp/arch-out
+          runuser -u builder -- env \
+            CI=true \
+            RESOLVED_VERSION="$RESOLVED_VERSION" \
+            RESOLVED_CODENAME="$RESOLVED_CODENAME" \
+            OUTDIR=/tmp/arch-out \
+            bash -c 'cd /tmp/arch-build && ./build.sh arch'
+          cp -v /tmp/arch-out/*.pkg.tar.zst "$GITHUB_WORKSPACE/dist/arch/"
+
+      - name: Upload Arch artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: dist/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    name: Publish Release
+    needs: [resolve, build-deb, build-rpm, build-arch]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: |
+          ls -lh
+          sha256sum *.deb *.rpm *.pkg.tar.zst > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-packages
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', needs.resolve.outputs.version) }}
+          name: Android Studio ${{ needs.resolve.outputs.version }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.deb
+            release-assets/*.rpm
+            release-assets/*.pkg.tar.zst
+            release-assets/SHA256SUMS.txt
