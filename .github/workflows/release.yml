@@ -104,10 +104,11 @@ jobs:
               pacman-key --populate archlinux
               pacman -Syu --noconfirm --needed base-devel curl python3 tar gzip zstd
               id -u builder >/dev/null 2>&1 || useradd -m builder
-              mkdir -p /tmp/arch-build /tmp/arch-out
+              mkdir -p /tmp/arch-build /tmp/arch-src /tmp/arch-out
               cp /workspace/build.sh /workspace/PKGBUILD /workspace/android-studio.desktop /tmp/arch-build/
-              chown -R builder:builder /tmp/arch-build /tmp/arch-out
-              su -s /bin/bash builder -c "cd /tmp/arch-build && SRCDEST=/workspace OUTDIR=/tmp/arch-out ./build.sh arch"
+              cp -f /workspace/android-studio-*.tar.gz /tmp/arch-src/ 2>/dev/null || true
+              chown -R builder:builder /tmp/arch-build /tmp/arch-src /tmp/arch-out
+              su -s /bin/bash builder -c "cd /tmp/arch-build && SRCDEST=/tmp/arch-src OUTDIR=/tmp/arch-out ./build.sh arch"
               cp -v /tmp/arch-out/*.pkg.tar.zst /rpkg/
             '
 
