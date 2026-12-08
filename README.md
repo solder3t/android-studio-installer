@@ -2,7 +2,7 @@
 
 Native installation and packaging utility for running **Android Studio** on Linux.
 
-This project supports installation via a direct shell script (`install.sh`) or a native RPM package (for Fedora/RHEL-based distros) built locally.
+This project supports installation via a direct shell script (`install.sh`), prebuilt packages from [GitHub Releases](https://github.com/solder3t/android-studio-installer/releases), or locally built native packages (`.rpm`, `.deb`, and Arch `.pkg.tar.zst`).
 
 ---
 
@@ -43,22 +43,28 @@ Depending on the install scope (system-wide vs. user-local):
 
 *   **System-Wide (Default, requires `sudo`)**:
     *   **Installation Directory**: `/opt/android-studio`
-    *   **Launcher Wrapper**: `/usr/local/bin/android-studio`
-    *   **Desktop Launcher**: `/usr/share/applications/android-studio.desktop`
-    *   **Icon**: `/usr/share/pixmaps/android-studio.png`
+    *   **Launcher Wrapper**: `/usr/local/bin/android-studio` (invokes native `bin/studio`)
+    *   **Desktop Launcher**: `/usr/share/applications/android-studio.desktop` (launches `bin/studio` directly)
+    *   **Icons**: `/usr/share/pixmaps/android-studio.png` & `/usr/share/icons/hicolor/*/apps/android-studio.*`
 *   **User-Local (`--user`, passwordless)**:
     *   **Installation Directory**: `~/.local/share/android-studio`
-    *   **Launcher Wrapper**: `~/.local/bin/android-studio`
-    *   **Desktop Launcher**: `~/.local/share/applications/android-studio.desktop`
-    *   **Icon**: `~/.local/share/pixmaps/android-studio.png`
+    *   **Launcher Wrapper**: `~/.local/bin/android-studio` (invokes native `bin/studio`)
+    *   **Desktop Launcher**: `~/.local/share/applications/android-studio.desktop` (launches `bin/studio` directly)
+    *   **Icons**: `~/.local/share/pixmaps/android-studio.png` & `~/.local/share/icons/hicolor/*/apps/android-studio.*`
 
 *Note: If `~/.local/bin` is not in your `$PATH` during a user-local installation, the installer will display the shell configuration commands needed to add it.*
 
 ---
 
-## 📦 Method B: Native Package Distribution (RPM & DEB)
+## 📦 Method B: Prebuilt Releases & Local Packaging (RPM, DEB & Arch)
 
-You can build a native `.rpm` (for Fedora/RHEL) or `.deb` (for Debian/Ubuntu) package from the source files using the unified `build.sh` script.
+### Option 1: Download Prebuilt Packages
+
+Prebuilt `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), and `.pkg.tar.zst` (Arch Linux) packages—along with `SHA256SUMS.txt`—are published automatically to [GitHub Releases](https://github.com/solder3t/android-studio-installer/releases) via [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a `v*` tag is pushed.
+
+### Option 2: Build Locally
+
+You can also build a native `.rpm` (Fedora/RHEL), `.deb` (Debian/Ubuntu), or `.pkg.tar.zst` (Arch Linux) package locally using the unified `build.sh` script.
 
 ### 1. Install Build Prerequisites
 
@@ -71,6 +77,10 @@ You can build a native `.rpm` (for Fedora/RHEL) or `.deb` (for Debian/Ubuntu) pa
     ```bash
     sudo dnf install -y dpkg
     ```
+*   **For Arch Linux (`.pkg.tar.zst`)**:
+    ```bash
+    sudo pacman -S --needed base-devel
+    ```
 
 ### 2. Build the Package
 
@@ -80,7 +90,8 @@ The `build.sh` script auto-detects your platform packaging tool by default, but 
 ./build.sh          # Auto-detects based on system utilities
 ./build.sh rpm      # Builds RPM package only
 ./build.sh deb      # Builds Debian package only
-./build.sh all      # Builds both RPM and DEB packages
+./build.sh arch     # Builds Arch Linux package only
+./build.sh all      # Builds RPM, DEB, and Arch packages
 ```
 
 Output packages will be generated in `~/rpkg/` (or the directory defined by `$OUTDIR`).
@@ -95,6 +106,10 @@ Output packages will be generated in `~/rpkg/` (or the directory defined by `$OU
     ```bash
     sudo apt install ~/rpkg/android-studio_*.deb
     ```
+*   **Arch Linux (`.pkg.tar.zst`)**:
+    ```bash
+    sudo pacman -U ~/rpkg/android-studio-*.pkg.tar.zst
+    ```
 
 ---
 
@@ -105,6 +120,8 @@ Output packages will be generated in `~/rpkg/` (or the directory defined by `$OU
 | Terminal (script install) | `android-studio` |
 | Terminal (package install) | `android-studio` |
 | Application Menu | Search for **Android Studio** |
+
+> Both the desktop entry and the `android-studio` CLI wrapper use Android Studio's native `bin/studio` launcher (with automatic fallback to `bin/studio.sh` only for older archives), avoiding shell-launcher overhead and startup warnings.
 
 ### First Launch
 
@@ -154,6 +171,10 @@ To upgrade to a specific release:
     ```bash
     sudo apt remove android-studio
     ```
+*   **Arch Linux**:
+    ```bash
+    sudo pacman -R android-studio
+    ```
 
 ---
 
@@ -174,7 +195,7 @@ To upgrade to a specific release:
 | :--- | :--- | :--- |
 | Fedora / RHEL / CentOS | ✅ Full | ✅ RPM Package |
 | Debian / Ubuntu / Mint | ✅ Full | ✅ DEB Package |
-| Arch / Manjaro | ✅ Full | ❌ Not packaged (use `install.sh`) |
+| Arch / Manjaro | ✅ Full | ✅ Arch Package (`PKGBUILD`) |
 | openSUSE | ✅ Full | ❌ Not packaged (use `install.sh`) |
 | NixOS | ⚠️ Desktop entry may not register | ❌ Not packaged (use `install.sh`) |
 
