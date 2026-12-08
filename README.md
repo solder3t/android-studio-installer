@@ -60,7 +60,10 @@ Depending on the install scope (system-wide vs. user-local):
 
 ### Option 1: Download Prebuilt Packages
 
-Prebuilt `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), and `.pkg.tar.zst` (Arch Linux) packages—along with `SHA256SUMS.txt`—are published automatically to [GitHub Releases](https://github.com/solder3t/android-studio-installer/releases) via [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a `v*` tag is pushed.
+Prebuilt `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), and `.pkg.tar.zst` (Arch Linux) packages—along with `SHA256SUMS.txt`—can be downloaded from [GitHub Releases](https://github.com/solder3t/android-studio-installer/releases) or generated via [`.github/workflows/release.yml`](.github/workflows/release.yml):
+
+- **Automatic**: Publishing a GitHub Release automatically builds `.deb`, `.rpm`, and `.pkg.tar.zst` packages and attaches them (plus `SHA256SUMS.txt`) as release assets.
+- **Manual (`workflow_dispatch`)**: Trigger **Actions → Release Packages → Run workflow** to build all three package formats as workflow artifacts, with options to publish directly to the **Releases** tab (`publish_release`), specify a `tag_name` (defaults to `v<VERSION>`), override `version`/`codename`, or mark the release as `draft` or `prerelease`.
 
 ### Option 2: Build Locally
 
