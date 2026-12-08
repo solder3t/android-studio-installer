@@ -27,10 +27,14 @@ curl -fsSL https://solder3t.github.io/android-studio-installer | sh
 ./install.sh [options]
 ```
 
+> When run interactively on Fedora, Debian/Ubuntu, or Arch without `--user`/`-y`, `install.sh` also lets you choose between **Direct tarball install** (default) and **Native OS package** (`.rpm` / `.deb` / `.pkg.tar.zst`).
+
 ### Command-Line Arguments
 | Option | Argument | Description |
 | :--- | :--- | :--- |
 | `--user` | *None* | Install to user space (`~/.local`) without requiring root/sudo. |
+| `--package`, `--pkg` | `[rpm\|deb\|arch]` | Install via native OS package (downloads from GitHub Releases or builds locally via `build.sh`). Auto-detects distro if format is omitted. |
+| `--build-pkg` | *None* | Force building the native package locally via `build.sh` instead of fetching a GitHub Release. |
 | `--url` | `<url>` | Override the download URL (skips version auto-detection). |
 | `--offline` | *None* | Skip the version feed check; use the bundled fallback version. |
 | `--dry-run` | *None* | Perform validation checks and download the package without writing any files. |

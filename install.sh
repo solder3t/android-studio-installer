@@ -7,13 +7,15 @@
 #   ./install.sh [options]
 #
 # Options:
-#   --user             Install to user space (~/.local) without requiring root privileges.
-#   --url <url>        Override the default download URL.
-#   --dry-run          Run pre-flight checks and download the package but do not write any files.
-#   --check-update     Check if an update is available for the installed version.
-#   -y, --yes          Automatic yes to prompts (bypass confirmation).
-#   --offline          Skip version check and use the bundled fallback version.
-#   -h, --help         Show help message.
+#   --user                  Install to user space (~/.local) without requiring root privileges.
+#   --package [rpm|deb|arch] Install via native OS package (GitHub Release or local build).
+#   --build-pkg             Build the native OS package locally via build.sh (with --package).
+#   --url <url>             Override the default download URL.
+#   --dry-run               Run pre-flight checks and download the package but do not write any files.
+#   --check-update          Check if an update is available for the installed version.
+#   -y, --yes               Automatic yes to prompts (bypass confirmation).
+#   --offline               Skip version check and use the bundled fallback version.
+#   -h, --help              Show help message.
 
 set -euo pipefail
 
@@ -43,6 +45,9 @@ DOWNLOAD_URL_X64="" # resolved at runtime
 
 # ── Runtime State ────────────────────────────────────────────────────────────
 INSTALL_SCOPE="system"
+INSTALL_METHOD="auto" # auto | direct | package
+PKG_FORMAT="auto"     # auto | rpm | deb | arch
+BUILD_PKG=false
 DOWNLOAD_URL=""
 DRY_RUN=false
 CHECK_UPDATE=false
@@ -51,6 +56,7 @@ OFFLINE=false
 TEMP_DIR=""
 BACKUP_APP_DIR=""
 INSTALL_SUCCESSFUL=false
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
 
 # ── Privilege Helper ─────────────────────────────────────────────────────────
 escalate_cmd() {
@@ -70,13 +76,17 @@ Installs the latest stable ${APP_NAME_PRETTY} on Linux.
 The latest version is resolved automatically from Google's update feed.
 
 Options:
-  --user             Install to user space (~/.local) without requiring root/sudo.
-  --url <url>        Override the download URL (skips version auto-detection).
-  --offline          Skip the version feed check; use the bundled fallback version.
-  --dry-run          Perform pre-flight checks and package download only. No files written.
-  --check-update     Check if an update is available for the installed version.
-  -y, --yes          Automatic yes to prompts (bypass confirmation during upgrades).
-  -h, --help         Show this help message.
+  --user                     Install to user space (~/.local) without requiring root/sudo.
+  --package [rpm|deb|arch]   Install via native OS package instead of raw tarball extraction.
+                             Downloads from GitHub Releases or builds locally if cloned.
+  --pkg [rpm|deb|arch]       Alias for --package.
+  --build-pkg                Force building the native package locally via build.sh.
+  --url <url>                Override the download URL (skips version auto-detection).
+  --offline                  Skip the version feed check; use the bundled fallback version.
+  --dry-run                  Perform pre-flight checks and package download only. No files written.
+  --check-update             Check if an update is available for the installed version.
+  -y, --yes                  Automatic yes to prompts (bypass confirmation during upgrades).
+  -h, --help                 Show this help message.
 EOF
 }
 
@@ -85,11 +95,43 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --user)
             INSTALL_SCOPE="user"
+            [[ "$INSTALL_METHOD" == "auto" ]] && INSTALL_METHOD="direct"
+            shift
+            ;;
+        --package=*|--pkg=*)
+            INSTALL_METHOD="package"
+            PKG_FORMAT="${1#*=}"
+            case "$PKG_FORMAT" in
+                rpm|deb|arch) ;;
+                *)
+                    echo -e "${RED}Error: Unsupported package format '${PKG_FORMAT}'. Choose rpm, deb, or arch.${NC}" >&2
+                    exit 1
+                    ;;
+            esac
+            shift
+            ;;
+        --package|--pkg)
+            INSTALL_METHOD="package"
+            case "${2:-}" in
+                rpm|deb|arch)
+                    PKG_FORMAT="$2"
+                    shift 2
+                    ;;
+                *)
+                    PKG_FORMAT="auto"
+                    shift
+                    ;;
+            esac
+            ;;
+        --build-pkg)
+            INSTALL_METHOD="package"
+            BUILD_PKG=true
             shift
             ;;
         --url)
             if [[ -n "${2:-}" ]]; then
                 DOWNLOAD_URL="$2"
+                [[ "$INSTALL_METHOD" == "auto" ]] && INSTALL_METHOD="direct"
                 shift 2
             else
                 echo -e "${RED}Error: --url requires a value.${NC}" >&2
@@ -125,6 +167,230 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo -e "${BLUE}${BOLD}=== Android Studio Linux Installer ===${NC}"
+
+# Validate option combinations
+if [[ "$INSTALL_METHOD" == "package" && "$INSTALL_SCOPE" == "user" ]]; then
+    echo -e "${RED}Error: --package installs a system-wide OS package and cannot be combined with --user.${NC}" >&2
+    exit 1
+fi
+if [[ "$INSTALL_METHOD" == "package" && -n "$DOWNLOAD_URL" ]]; then
+    echo -e "${RED}Error: --url overrides the archive URL for direct installs and cannot be combined with --package.${NC}" >&2
+    exit 1
+fi
+
+# ── Native Package Helpers ───────────────────────────────────────────────────
+detect_pkg_format() {
+    local os_ids=""
+    if [[ -r /etc/os-release ]]; then
+        os_ids=$(grep -E '^(ID|ID_LIKE)=' /etc/os-release | cut -d= -f2- | tr -d '"' | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')
+    fi
+    if [[ "$os_ids" =~ (fedora|rhel|centos|rocky|almalinux|nobara|bazzite) ]] && command -v dnf &>/dev/null; then
+        echo "rpm"
+    elif [[ "$os_ids" =~ (debian|ubuntu|linuxmint|pop|elementary|zorin|kali) ]] && command -v apt-get &>/dev/null; then
+        echo "deb"
+    elif [[ "$os_ids" =~ (arch|manjaro|endeavouros|cachyos|garuda) ]] && command -v pacman &>/dev/null; then
+        echo "arch"
+    elif command -v dnf &>/dev/null; then
+        echo "rpm"
+    elif command -v apt-get &>/dev/null; then
+        echo "deb"
+    elif command -v pacman &>/dev/null; then
+        echo "arch"
+    fi
+}
+
+is_pkg_managed() {
+    local fmt="$1"
+    case "$fmt" in
+        rpm)
+            command -v rpm &>/dev/null && rpm -q "$APP_NAME_SHORT" &>/dev/null
+            ;;
+        deb)
+            command -v dpkg-query &>/dev/null && \
+                dpkg-query -W -f='${Status}' "$APP_NAME_SHORT" 2>/dev/null | grep -q 'install ok installed'
+            ;;
+        arch)
+            command -v pacman &>/dev/null && pacman -Qi "$APP_NAME_SHORT" &>/dev/null
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+install_native_package() {
+    local fmt="$1"
+    local pm_cmd=""
+    local asset_regex=""
+
+    case "$fmt" in
+        rpm)
+            pm_cmd="dnf"
+            asset_regex='\.x86_64\.rpm$'
+            ;;
+        deb)
+            pm_cmd="apt-get"
+            asset_regex='\.deb$'
+            ;;
+        arch)
+            pm_cmd="pacman"
+            asset_regex='\.pkg\.tar\.zst$'
+            ;;
+        *)
+            echo -e "${RED}Error: Unsupported package format '$fmt'.${NC}" >&2
+            exit 1
+            ;;
+    esac
+
+    if ! command -v "$pm_cmd" &>/dev/null; then
+        echo -e "${RED}Error: Package manager '${pm_cmd}' is required for '${fmt}' packages but was not found.${NC}" >&2
+        exit 1
+    fi
+
+    local pkg_file=""
+    local built_dir="$TEMP_DIR/built"
+
+    # Try downloading prebuilt package from GitHub Releases unless --build-pkg or --offline is set
+    if [[ "$BUILD_PKG" == "false" && "$OFFLINE" == "false" ]]; then
+        local api_url="https://api.github.com/repos/solder3t/android-studio-installer/releases/latest"
+        echo -e "${YELLOW}Checking GitHub Releases for prebuilt ${fmt} package...${NC}"
+        local release_json=""
+        release_json=$(curl -fsSL --max-time 10 "$api_url" 2>/dev/null) || true
+
+        if [[ -n "$release_json" ]]; then
+            local release_tag pkg_url sums_url
+            release_tag=$(echo "$release_json" | grep -oP '"tag_name"\s*:\s*"\K[^"]+' | head -1 || true)
+            pkg_url=$(echo "$release_json" | grep -oP '"browser_download_url"\s*:\s*"\K[^"]+' | grep -E "$asset_regex" | head -1 || true)
+            sums_url=$(echo "$release_json" | grep -oP '"browser_download_url"\s*:\s*"\K[^"]+' | grep -E '/SHA256SUMS\.txt$' | head -1 || true)
+
+            if [[ -n "$pkg_url" ]]; then
+                local pkg_name
+                pkg_name=$(basename "$pkg_url")
+                echo -e "${BLUE}Found release ${BOLD}${release_tag:-latest}${NC}${BLUE}: ${pkg_name}${NC}"
+
+                if [[ -n "$release_tag" && "$release_tag" != "v${APP_VERSION}" ]]; then
+                    echo -e "${YELLOW}Note: Latest GitHub Release is ${release_tag}, while upstream feed resolved v${APP_VERSION}.${NC}"
+                fi
+
+                echo -e "${YELLOW}Downloading ${pkg_name}...${NC}"
+                if curl -fL --progress-bar -o "$TEMP_DIR/$pkg_name" "$pkg_url"; then
+                    pkg_file="$TEMP_DIR/$pkg_name"
+                    if [[ -n "$sums_url" ]] && command -v sha256sum &>/dev/null; then
+                        if curl -fsSL --max-time 10 -o "$TEMP_DIR/SHA256SUMS.txt" "$sums_url" 2>/dev/null; then
+                            local sum_line
+                            sum_line=$(awk -v f="$pkg_name" '$2 == f {print; exit}' "$TEMP_DIR/SHA256SUMS.txt" || true)
+                            if [[ -n "$sum_line" ]]; then
+                                echo -e "${YELLOW}Verifying SHA256 checksum...${NC}"
+                                (cd "$TEMP_DIR" && printf '%s\n' "$sum_line" | sha256sum -c -)
+                                echo -e "${GREEN}✓ Checksum verified.${NC}"
+                            fi
+                        fi
+                    fi
+                else
+                    echo -e "${YELLOW}Warning: Failed to download release package. Checking local build fallback...${NC}"
+                    pkg_file=""
+                fi
+            fi
+        fi
+    fi
+
+    # Fallback: build locally via build.sh when running from a cloned repository
+    if [[ -z "$pkg_file" ]]; then
+        if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/build.sh" ]]; then
+            echo -e "${YELLOW}Building ${fmt} package locally via build.sh...${NC}"
+            mkdir -p "$built_dir"
+            if [[ "$fmt" == "arch" && "${EUID:-$(id -u)}" -eq 0 ]]; then
+                if [[ -n "${SUDO_USER:-}" ]]; then
+                    chown -R "$SUDO_USER" "$built_dir"
+                    su -s /bin/bash "$SUDO_USER" -c \
+                        "cd $(printf '%q' "$SCRIPT_DIR") && OUTDIR=$(printf '%q' "$built_dir") RESOLVED_VERSION=$(printf '%q' "$APP_VERSION") RESOLVED_CODENAME=$(printf '%q' "$APP_CODENAME") ./build.sh arch"
+                else
+                    echo -e "${RED}Error: makepkg cannot run as root. Re-run without sudo (sudo is requested only for pacman -U).${NC}" >&2
+                    exit 1
+                fi
+            else
+                (
+                    cd "$SCRIPT_DIR"
+                    OUTDIR="$built_dir" \
+                    RESOLVED_VERSION="$APP_VERSION" \
+                    RESOLVED_CODENAME="$APP_CODENAME" \
+                    ./build.sh "$fmt"
+                )
+            fi
+            pkg_file=$(find "$built_dir" -type f | grep -E "$asset_regex" | head -1 || true)
+            if [[ -z "$pkg_file" || ! -f "$pkg_file" ]]; then
+                echo -e "${RED}Error: Local package build completed but no matching '${fmt}' package was found in ${built_dir}.${NC}" >&2
+                exit 1
+            fi
+        else
+            echo -e "${RED}Error: No prebuilt '${fmt}' package found on GitHub Releases and local build.sh is unavailable.${NC}" >&2
+            echo -e "${YELLOW}Hint: Run without --package for direct tarball installation, or clone the repo and run ./install.sh --package.${NC}" >&2
+            exit 1
+        fi
+    fi
+
+    if [[ "$DRY_RUN" == "true" ]]; then
+        echo -e "${BLUE}[DRY RUN] Native package ready: ${pkg_file}${NC}"
+        echo -e "${BLUE}[DRY RUN] Would install using ${pm_cmd}.${NC}"
+        echo -e "${GREEN}✓ Dry-run completed successfully.${NC}"
+        exit 0
+    fi
+
+    # Clean up unmanaged tarball install to avoid file conflicts or PATH shadowing
+    if ! is_pkg_managed "$fmt"; then
+        if [[ -d /opt/android-studio || -e /usr/local/bin/android-studio ]]; then
+            echo -e "${YELLOW}Cleaning up previous non-package installation before installing native package...${NC}"
+            escalate_cmd rm -rf \
+                /opt/android-studio \
+                /usr/local/bin/android-studio \
+                /usr/share/applications/android-studio.desktop \
+                /usr/share/pixmaps/android-studio.png \
+                /usr/share/icons/hicolor/128x128/apps/android-studio.png \
+                /usr/share/icons/hicolor/scalable/apps/android-studio.svg
+        fi
+    fi
+
+    # Ensure _apt / non-root package sandbox readers can access the package file
+    chmod 755 "$TEMP_DIR"
+    chmod 644 "$pkg_file"
+    [[ -d "$built_dir" ]] && chmod -R a+rX "$built_dir"
+
+    echo -e "${YELLOW}Installing ${APP_NAME_PRETTY} via ${pm_cmd}...${NC}"
+    case "$fmt" in
+        rpm)
+            if [[ "$AUTO_CONFIRM" == "true" || ! -t 0 ]]; then
+                escalate_cmd dnf install -y "$pkg_file"
+            else
+                escalate_cmd dnf install "$pkg_file"
+            fi
+            ;;
+        deb)
+            if [[ "$AUTO_CONFIRM" == "true" || ! -t 0 ]]; then
+                escalate_cmd apt-get install -y "$pkg_file"
+            else
+                escalate_cmd apt-get install "$pkg_file"
+            fi
+            ;;
+        arch)
+            if [[ "$AUTO_CONFIRM" == "true" || ! -t 0 ]]; then
+                escalate_cmd pacman -U --noconfirm "$pkg_file"
+            else
+                escalate_cmd pacman -U "$pkg_file"
+            fi
+            ;;
+    esac
+
+    INSTALL_SUCCESSFUL=true
+    echo -e "\n${GREEN}${BOLD}✓ ${APP_NAME_PRETTY} installed via native ${fmt} package!${NC}"
+    echo -e "You can launch the application via:"
+    echo -e "  * Terminal command:   ${BOLD}android-studio${NC}"
+    echo -e "  * Application menu:   ${BOLD}${APP_NAME_PRETTY}${NC}"
+    echo ""
+    echo -e "${YELLOW}${BOLD}📝 First-run tip:${NC}"
+    echo -e "  On first launch, Android Studio will guide you through SDK setup."
+    echo -e "  Set your SDK location to: ${BOLD}\$HOME/Android/Sdk${NC}"
+    exit 0
+}
 
 # ── Architecture Check ───────────────────────────────────────────────────────
 ARCH=$(uname -m)
@@ -290,6 +556,41 @@ if [[ "$CHECK_UPDATE" == "true" ]]; then
     fi
 fi
 
+# Offer native package vs direct install interactively when no method was forced
+if [[ "$INSTALL_METHOD" == "auto" ]]; then
+    DETECTED_PKG_FORMAT=$(detect_pkg_format)
+    if [[ -n "$DETECTED_PKG_FORMAT" && "$AUTO_CONFIRM" == "false" && "$DRY_RUN" == "false" && "$OFFLINE" == "false" && -t 0 ]]; then
+        echo -e "\n${BOLD}Choose installation method:${NC}"
+        echo -e "  ${BOLD}1)${NC} Direct tarball install (default — fast, supports --user)"
+        echo -e "  ${BOLD}2)${NC} Native OS package (${DETECTED_PKG_FORMAT} — managed by system package manager)"
+        echo -ne "Select [1/2]: "
+        read -r METHOD_CHOICE
+        case "${METHOD_CHOICE:-1}" in
+            2|pkg|package)
+                INSTALL_METHOD="package"
+                PKG_FORMAT="$DETECTED_PKG_FORMAT"
+                ;;
+            *)
+                INSTALL_METHOD="direct"
+                ;;
+        esac
+    else
+        INSTALL_METHOD="direct"
+    fi
+fi
+
+if [[ "$INSTALL_METHOD" == "package" ]]; then
+    if [[ "$PKG_FORMAT" == "auto" ]]; then
+        PKG_FORMAT=$(detect_pkg_format)
+    fi
+    if [[ -z "$PKG_FORMAT" ]]; then
+        echo -e "${RED}Error: Could not auto-detect a supported package manager (dnf, apt-get, or pacman).${NC}" >&2
+        echo -e "${YELLOW}Hint: Specify '--package <rpm|deb|arch>' or run without --package for direct install.${NC}" >&2
+        exit 1
+    fi
+    echo -e "${BLUE}Install mode:  ${BOLD}native package (${PKG_FORMAT})${NC}"
+fi
+
 if [[ "$CURRENT_VERSION" != "none" ]]; then
     if [[ "$CURRENT_VERSION" == "legacy" ]]; then
         echo -e "${GREEN}Upgrade Notice: Existing installation detected. Upgrading to v${APP_VERSION}...${NC}"
@@ -367,6 +668,10 @@ trap cleanup EXIT INT TERM
 # ── Secure Temporary Directory ───────────────────────────────────────────────
 TEMP_DIR=$(mktemp -d -t android-studio-install-XXXXXX)
 TEMP_ARCHIVE="$TEMP_DIR/android-studio.tar.gz"
+
+if [[ "$INSTALL_METHOD" == "package" ]]; then
+    install_native_package "$PKG_FORMAT"
+fi
 
 # ── Download ─────────────────────────────────────────────────────────────────
 echo -e "${YELLOW}Downloading ${APP_NAME_PRETTY} package...${NC}"
